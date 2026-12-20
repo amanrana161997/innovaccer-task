@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+
+from fastapi import HTTPException, Request
 from psycopg_pool import ConnectionPool
 
 from app.core.config import database_url
@@ -26,3 +29,17 @@ def is_ready(pool: ConnectionPool | None) -> bool:
         return True
     except Exception:
         return False
+
+
+def get_pool(request: Request) -> ConnectionPool:
+    if request.app.state.pool is None:
+        raise HTTPException(503, "database unavailable")
+    return request.app.state.pool
+
+
+@contextmanager
+def tenant_tx(pool: ConnectionPool, tenant_id: int):
+    """Transaction scoped to one tenant by row-level security."""
+    with pool.connection() as conn:
+        conn.execute("SELECT set_config('app.tenant_id', %s, true)", (str(tenant_id),))
+        yield conn
