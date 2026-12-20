@@ -5,6 +5,7 @@ from datetime import date
 from psycopg.types.json import Jsonb
 
 from app.db.pool import tenant_tx
+from app.services.golden_records import lock_tenant, rebuild
 from app.services.validation import member_error, parse_timestamp
 
 
@@ -22,7 +23,9 @@ def import_members(pool, tenant_id: int, file_name: str, raw: bytes) -> dict:
     try:
         records, snapshot_date = parse_member_page(raw)
         with tenant_tx(pool, tenant_id) as conn:
+            lock_tenant(conn, tenant_id)
             counts = save_members(conn, tenant_id, import_id, records, snapshot_date)
+            rebuild(conn, tenant_id)
             conn.execute(
                 "UPDATE file_imports SET status = 'succeeded', counts = %s, finished_at = now()"
                 " WHERE id = %s",
