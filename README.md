@@ -6,7 +6,26 @@ All data in this repo is synthetic.
 
 Python, FastAPI and Postgres. The scaling design is in [docs/architecture.md](docs/architecture.md).
 
-## Run it
+## Try it live
+
+- API: https://innovaccer-task.onrender.com/docs. Click **Authorize** and paste the token below.
+- Status page: https://innovaccer-task.onrender.com/admin, with the same token.
+
+The sample files are already loaded. Good first calls are `GET /v1/worklist` with care manager `Huang J.`,
+and `GET /v1/members/SYN-M-338089`, a duplicate ID that returns the merged person. The free host sleeps when
+idle, so the first load can take a minute.
+
+### Note
+
+Token for the live demo:
+
+```
+cc787627911819082076d7273ada3363d875eef6fcc5b46a
+```
+
+It is public only because this is a demo with synthetic data. A real deployment would never publish a token.
+
+## Run it locally
 
 ```sh
 python3 -m venv .venv
@@ -30,8 +49,20 @@ BASE_URL=http://localhost:8000 TOKEN=replace-with-a-long-random-token sh scripts
 Run the tests with `.venv/bin/python -m pytest`. They wipe and rebuild `members_test`
 (override with `TEST_DATABASE_URL`).
 
-The Dockerfile runs migrations and then starts the server. It needs `DATABASE_URL` and
-`TENANT_TOKENS`, and listens on `PORT`.
+## Deploy
+
+Set two environment variables: `DATABASE_URL` and `TENANT_TOKENS`. The live service runs on Render's Python
+runtime with a Postgres database and this start command:
+
+```sh
+python -m app.db.migrate && uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
+```
+
+The migration step must run first: it creates the tables and saves the tokens. The Dockerfile runs the same
+two steps for hosts that use containers.
+
+**Giving someone access.** Make a token with `openssl rand -hex 24`, add it to `TENANT_TOKENS` after a comma
+(`harborview:token1,harborview:token2`) and redeploy. Remove it and redeploy to take access away.
 
 ## API
 

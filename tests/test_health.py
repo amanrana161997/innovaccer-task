@@ -35,6 +35,12 @@ def test_healthz_does_not_need_a_database(client):
     assert r.headers["cache-control"] == "no-store"
 
 
+def test_home_opens_the_docs(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.url.path == "/docs"
+
+
 def test_readyz_is_503_without_a_database(client):
     assert client.get("/readyz").status_code == 503
 

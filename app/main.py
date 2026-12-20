@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 import psycopg
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api import admin, health, imports, members, outcomes, reviews, worklist
 from app.core.logging import setup_logging
@@ -35,6 +35,11 @@ app.include_router(worklist.router)
 app.include_router(outcomes.router)
 app.include_router(reviews.router)
 app.include_router(admin.router)
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+def home():
+    return RedirectResponse("/docs")
 
 
 @app.exception_handler(psycopg.OperationalError)
