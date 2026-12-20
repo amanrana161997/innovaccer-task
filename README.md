@@ -123,7 +123,7 @@ pooled. For two versions of the *same* ID with identical dates, the one received
 **Do not contact.** An opt-out or death on any of a person's records applies to the person. `unknown`
 is not an opt-out, so those members are listed with "ask for consent first".
 
-**Claims.** Only `closes_gap` claims count. A claim closes a gap if it was *received* after the
+**Claims.** The file's `code` is stored as `claims.care_type`. Only `closes_gap` claims count. A claim closes a gap if it was *received* after the
 snapshot. If the plan already had the claim and still reports the gap open, the gap stays open
 and `member_gaps.claim_id` points to the claim. An extra call costs less than missed care.
 

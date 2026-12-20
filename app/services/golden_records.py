@@ -31,7 +31,7 @@ NEVER = datetime.min.replace(tzinfo=timezone.utc)
 class Claim:
     id: int
     mbr_id: str
-    code: str
+    care_type: str
     service_date: date
     received_date: date
     content_hash: str
@@ -139,7 +139,7 @@ def load_versions(conn, tenant_id, mbr_ids=None) -> dict[str, list[SourceRecord]
 def load_closing_claims(conn, tenant_id) -> dict[str, list[Claim]]:
     claims = {}
     for row in conn.execute(
-        "SELECT id, mbr_id, code, service_date, received_date, content_hash FROM claims"
+        "SELECT id, mbr_id, care_type, service_date, received_date, content_hash FROM claims"
         " WHERE tenant_id = %s AND note = 'closes_gap'",
         (tenant_id,),
     ):
@@ -218,7 +218,7 @@ def merge_gaps(group, current, versions, claims) -> dict[str, tuple]:
             gaps[gap] = ("closed", winner.snapshot_date, None)
             continue
         matching = sorted(
-            (c for m in group for c in claims.get(m, []) if c.code == gap),
+            (c for m in group for c in claims.get(m, []) if c.care_type == gap),
             key=lambda c: (c.service_date, c.received_date, c.content_hash),
         )
         closing = [c for c in matching if c.received_date > winner.snapshot_date]

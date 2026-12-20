@@ -129,7 +129,7 @@ def save_claims(conn, tenant_id, import_id, records) -> dict:
 
         # The feed has no claim ID, so the whole claim is its identity.
         inserted = conn.execute(
-            "INSERT INTO claims (tenant_id, file_import_id, mbr_id, code, service_date,"
+            "INSERT INTO claims (tenant_id, file_import_id, mbr_id, care_type, service_date,"
             " received_date, note, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (tenant_id, content_hash) DO NOTHING",
             (
