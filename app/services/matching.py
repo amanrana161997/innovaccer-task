@@ -4,20 +4,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 from itertools import combinations
 
-NICKNAMES = {
-    "betty": "elizabeth",
-    "bill": "william",
-    "bob": "robert",
-    "kate": "katherine",
-    "kathy": "katherine",
-    "liz": "elizabeth",
-    "lupe": "guadalupe",
-    "mike": "michael",
-    "paco": "francisco",
-    "pancho": "francisco",
-    "peggy": "margaret",
-}
-
 
 @dataclass(frozen=True)
 class MatchFields:
@@ -47,12 +33,11 @@ def pair(a: str, b: str) -> tuple[str, str]:
 
 
 def first_names_compatible(a: str, b: str) -> bool:
-    a, b = normalize_name(a), normalize_name(b)
-    a, b = NICKNAMES.get(a, a), NICKNAMES.get(b, b)
-    shorter, longer = sorted((a, b), key=len)
+    """Same name, or one is a short form of the other (Ray, Raymond)."""
+    shorter, longer = sorted((normalize_name(a), normalize_name(b)), key=len)
     if not shorter:
         return True
-    return a == b or (len(shorter) >= 3 and longer.startswith(shorter))
+    return shorter == longer or (len(shorter) >= 3 and longer.startswith(shorter))
 
 
 def group_records(records: list[MatchFields], same: set, different: set) -> list[list[str]]:

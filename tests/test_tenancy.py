@@ -24,13 +24,17 @@ def test_readyz_with_a_real_database(api):
 
 
 def test_token_decides_the_tenant(api):
-    assert api.get("/v1/tenant", headers=auth()).json() == {"id": 1, "tenant_name": "harborview"}
-    assert api.get("/v1/tenant", headers=auth("otherplan")).json() == {"id": 2, "tenant_name": "otherplan"}
+    add_import(HARBORVIEW)
+
+    def runs(tenant):
+        return len(api.get("/v1/admin/status", headers=auth(tenant)).json()["ingest_runs"])
+
+    assert (runs("harborview"), runs("otherplan")) == (1, 0)
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}])
 def test_bad_token_is_rejected(api, headers):
-    assert api.get("/v1/tenant", headers=headers).status_code == 401
+    assert api.get("/v1/admin/status", headers=headers).status_code == 401
 
 
 def test_tenant_cannot_read_another_tenants_rows(api):

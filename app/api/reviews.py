@@ -1,11 +1,17 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, StringConstraints
 
 from app.core.security import Tenant
 from app.db.pool import get_pool
-from app.services.reviews import ConflictingDecision, UnknownMember, decide, list_reviews
+from app.services.reviews import (
+    ConflictingDecision,
+    UnknownMember,
+    decide,
+    list_history,
+    list_reviews,
+)
 
 router = APIRouter(prefix="/v1/merge-reviews", tags=["merge reviews"])
 
@@ -26,6 +32,14 @@ def get_reviews(
     status: Literal["pending", "same_person", "different_people"] = "pending",
 ):
     return {"reviews": list_reviews(get_pool(request), tenant_id, status)}
+
+
+@router.get("/history")
+def get_history(
+    request: Request, tenant_id: Tenant, limit: Annotated[int, Query(ge=1, le=200)] = 50
+):
+    """Every merge and split, newest first."""
+    return {"history": list_history(get_pool(request), tenant_id, limit)}
 
 
 @router.post("/decisions")

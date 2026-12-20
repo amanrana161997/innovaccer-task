@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ingest status</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: #1d2733; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 2rem; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #dde3ea; }
+  input { padding: .4rem; width: 20rem; max-width: 100%; }
+  button { padding: .4rem 1rem; }
+  #message { color: #b3261e; }
+</style>
+</head>
+<body>
+<h1>Ingest status</h1>
+<form id="form">
+  <label>API token <input id="token" type="password" autocomplete="off" required></label>
+  <button>Show status</button>
+</form>
+<p id="message" role="alert"></p>
+<div id="result" hidden>
+  <h2>Record counts</h2>
+  <table id="totals"></table>
+  <h2>Rejected records</h2>
+  <table id="rejected"></table>
+  <h2>Ingest runs</h2>
+  <table id="runs"></table>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+
+function fill(table, headings, rows) {
+  table.replaceChildren();
+  const head = table.insertRow();
+  for (const text of headings) {
+    const cell = document.createElement("th");
+    cell.textContent = text;
+    head.append(cell);
+  }
+  for (const row of rows) {
+    const line = table.insertRow();
+    for (const value of row) line.insertCell().textContent = value ?? "";
+  }
+}
+
+$("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("message").textContent = "";
+  $("result").hidden = true;
+  const response = await fetch("/v1/admin/status", {
+    headers: { Authorization: "Bearer " + $("token").value },
+  });
+  if (!response.ok) {
+    $("message").textContent = response.status === 401 ? "That token is not valid." : "Could not load the status.";
+    return;
+  }
+  const status = await response.json();
+  const totals = Object.entries(status.totals).map(([name, n]) => [name.replaceAll("_", " "), n]);
+  totals.push(["member ids = golden + merged", status.member_ids_equal_golden_plus_merged ? "yes" : "NO"]);
+  fill($("totals"), ["Count", "Value"], totals);
+  fill($("rejected"), ["File type", "Reason", "Records"], status.rejected_by_reason.map(r => [r.kind, r.reason, r.count]));
+  fill($("runs"), ["Run", "Type", "File", "Status", "Received", "New", "Duplicate", "Rejected", "Error", "Started"],
+    status.ingest_runs.map(r => [r.id, r.kind, r.file_name, r.status, r.counts.received, r.counts.new,
+      r.counts.duplicate, r.counts.rejected, r.error, new Date(r.created_at).toLocaleString()]));
+  $("result").hidden = false;
+});
+</script>
+</body>
+</html>

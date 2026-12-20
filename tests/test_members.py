@@ -83,7 +83,8 @@ def test_pages_cover_everyone_once(loaded):
 
 def test_search(loaded):
     assert ids(search(loaded, phone="201-555-0152")) == ["SYN-M-184987"]
-    assert ids(search(loaded, last_name=" BAUTISTA ", first_name="paco")) == ["SYN-M-072028"]
+    assert ids(search(loaded, last_name=" BAUTISTA ", first_name="francisco")) == ["SYN-M-072028"]
+    assert ids(search(loaded, last_name="Bautista", first_name="Fran")) == []
     # five records, four people
     assert len(ids(search(loaded, last_name="Castellano"))) == 4
     assert ids(search(loaded, last_name="Nobody")) == []

@@ -4,7 +4,7 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import health, imports, members, reviews, tenants
+from app.api import admin, health, imports, members, outcomes, reviews, worklist
 from app.core.logging import setup_logging
 from app.core.middleware import log_requests
 from app.db.pool import create_pool
@@ -22,13 +22,19 @@ async def lifespan(app: FastAPI):
         app.state.pool.close()
 
 
-app = FastAPI(title="Member golden-record service", lifespan=lifespan)
+app = FastAPI(
+    title="Member golden-record service",
+    description="Click **Authorize** and paste the token from the submission, then try any route.",
+    lifespan=lifespan,
+)
 app.middleware("http")(log_requests)
 app.include_router(health.router)
-app.include_router(tenants.router)
 app.include_router(imports.router)
 app.include_router(members.router)
+app.include_router(worklist.router)
+app.include_router(outcomes.router)
 app.include_router(reviews.router)
+app.include_router(admin.router)
 
 
 @app.exception_handler(psycopg.OperationalError)

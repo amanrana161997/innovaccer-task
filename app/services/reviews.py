@@ -1,3 +1,5 @@
+from psycopg.rows import dict_row
+
 from app.db.pool import tenant_tx
 from app.services.golden_records import lock_tenant, rebuild
 from app.services.matching import pair
@@ -22,6 +24,15 @@ def list_reviews(pool, tenant_id: int, status: str) -> list[dict]:
         {"id": id, "mbr_ids": [a, b], "reason": reason, "status": status, "created_at": created_at}
         for id, a, b, reason, status, created_at in rows
     ]
+
+
+def list_history(pool, tenant_id: int, limit: int) -> list[dict]:
+    with tenant_tx(pool, tenant_id) as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            "SELECT id, primary_mbr_id, mbr_id, action, reason, created_at FROM merge_history"
+            " WHERE tenant_id = %s ORDER BY id DESC LIMIT %s",
+            (tenant_id, limit),
+        ).fetchall()
 
 
 def decide(pool, tenant_id: int, mbr_id_a: str, mbr_id_b: str, decision: str, decided_by: str):

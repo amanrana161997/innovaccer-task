@@ -38,6 +38,14 @@ class Claim:
 
 
 @dataclass
+class Outcome:
+    id: int
+    mbr_id: str
+    outcome: str
+    contacted_at: datetime
+
+
+@dataclass
 class SourceRecord:
     id: int
     mbr_id: str
@@ -65,6 +73,7 @@ def rebuild(conn, tenant_id: int):
     versions = load_versions(conn, tenant_id)
     current = {mbr_id: max(v, key=version_order) for mbr_id, v in versions.items()}
     claims = load_closing_claims(conn, tenant_id)
+    outcomes = load_outcomes(conn, tenant_id)
     same, different = load_decisions(conn, tenant_id)
     fields = [r.match for r in current.values()]
     groups = group_records(fields, same, different)
@@ -72,7 +81,7 @@ def rebuild(conn, tenant_id: int):
     golden = {}
     gaps = {}
     for group in groups:
-        golden[group[0]] = merge_fields(group, current, versions)
+        golden[group[0]] = merge_fields(group, current, versions, outcomes)
         gaps[group[0]] = merge_gaps(group, current, versions, claims)
 
     save_history(conn, tenant_id, groups, same, different)
@@ -83,17 +92,35 @@ def rebuild(conn, tenant_id: int):
     save_reviews(conn, tenant_id, find_unclear_pairs(fields, groups))
 
 
+def refresh_contact(conn, tenant_id: int, golden_id: int):
+    """Update one person after a call, without rebuilding the whole tenant."""
+    group = [
+        mbr_id
+        for (mbr_id,) in conn.execute(
+            "SELECT mbr_id FROM member_ids WHERE tenant_id = %s AND golden_record_id = %s"
+            " ORDER BY mbr_id",
+            (tenant_id, golden_id),
+        )
+    ]
+    versions = load_versions(conn, tenant_id, group)
+    current = {mbr_id: max(v, key=version_order) for mbr_id, v in versions.items()}
+    outcomes = load_outcomes(conn, tenant_id, group)
+    values = merge_fields(group, current, versions, outcomes)
+    update_golden_record(conn, tenant_id, golden_id, values)
+
+
 def version_order(record: SourceRecord):
     """Versions of one member ID. If the dates tie, the one received last wins."""
     return (*record.recency, record.id)
 
 
-def load_versions(conn, tenant_id) -> dict[str, list[SourceRecord]]:
+def load_versions(conn, tenant_id, mbr_ids=None) -> dict[str, list[SourceRecord]]:
     versions = {}
     for row in conn.execute(
         "SELECT id, mbr_id, record_data, event_at, snapshot_date"
-        " FROM source_records WHERE tenant_id = %s ORDER BY mbr_id",
-        (tenant_id,),
+        " FROM source_records WHERE tenant_id = %s"
+        " AND (%s::text[] IS NULL OR mbr_id = ANY(%s)) ORDER BY mbr_id",
+        (tenant_id, mbr_ids, mbr_ids),
     ):
         record_id, mbr_id, data, event_at, snapshot_date = row
         match = MatchFields(
@@ -121,6 +148,18 @@ def load_closing_claims(conn, tenant_id) -> dict[str, list[Claim]]:
     return claims
 
 
+def load_outcomes(conn, tenant_id, mbr_ids=None) -> dict[str, list[Outcome]]:
+    outcomes = {}
+    for row in conn.execute(
+        "SELECT id, mbr_id, outcome, contacted_at FROM outreach_outcomes"
+        " WHERE tenant_id = %s AND (%s::text[] IS NULL OR mbr_id = ANY(%s))",
+        (tenant_id, mbr_ids, mbr_ids),
+    ):
+        outcome = Outcome(*row)
+        outcomes.setdefault(outcome.mbr_id, []).append(outcome)
+    return outcomes
+
+
 def load_decisions(conn, tenant_id) -> tuple[set, set]:
     same, different = set(), set()
     for a, b, status in conn.execute(
@@ -139,11 +178,18 @@ def pick_winner(group, current) -> SourceRecord:
     return min(tied, key=lambda r: (r.data["enrollment_status"] != "active", r.mbr_id))
 
 
-def merge_fields(group, current, versions) -> tuple:
+def merge_fields(group, current, versions, outcomes) -> tuple:
     winner = pick_winner(group, current)
     values = {column: winner.data.get(column) for column in COLUMNS}
     values["phone"] = winner.match.phone
     values["last_contact_at"] = winner.event_at
+
+    calls = sorted(
+        (o for m in group for o in outcomes.get(m, [])), key=lambda o: (o.contacted_at, o.id)
+    )
+    if calls and calls[-1].contacted_at >= (winner.event_at or NEVER):
+        values["last_contact_at"] = calls[-1].contacted_at
+        values["last_contact_outcome"] = calls[-1].outcome
 
     # Opt-out and death on any record apply to the person, even if another is newer.
     latest = [current[m].data for m in group]
@@ -234,13 +280,17 @@ def save_golden_records(conn, tenant_id, golden) -> dict[str, int]:
             continue
         ids[primary], old_values = existing[primary]
         if old_values != values:
-            assignments = ", ".join(f"{column} = %s" for column in COLUMNS)
-            conn.execute(
-                f"UPDATE golden_records SET {assignments}, updated_at = now()"
-                " WHERE tenant_id = %s AND id = %s",
-                (*values, tenant_id, ids[primary]),
-            )
+            update_golden_record(conn, tenant_id, ids[primary], values)
     return ids
+
+
+def update_golden_record(conn, tenant_id, golden_id, values):
+    assignments = ", ".join(f"{column} = %s" for column in COLUMNS)
+    conn.execute(
+        f"UPDATE golden_records SET {assignments}, updated_at = now()"
+        " WHERE tenant_id = %s AND id = %s",
+        (*values, tenant_id, golden_id),
+    )
 
 
 def save_member_ids(conn, tenant_id, groups, golden_ids):

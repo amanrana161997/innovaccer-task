@@ -30,11 +30,13 @@ def test_normalize_name():
     "a, b, expected",
     [
         ("Ray", "Raymond", True),
-        ("Paco", "Francisco", True),
         ("Esperanza", "esperanza", True),
+        ("", "Ana", True),
         ("Imani", "Francisco", False),
+        ("Leon", "Katherine", False),
         ("Al", "Alejandro", False),
     ],
 )
 def test_first_names_compatible(a, b, expected):
     assert first_names_compatible(a, b) is expected
+    assert first_names_compatible(b, a) is expected

@@ -14,6 +14,15 @@ router = APIRouter(prefix="/v1/imports", tags=["imports"])
 FileName = Annotated[str, Query(min_length=1, max_length=200)]
 
 
+# The body is read as raw bytes, so describe it for the API docs by hand.
+JSON_FILE = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": {"type": "object"}}},
+    }
+}
+
+
 async def read_file(request: Request) -> bytes:
     body = bytearray()
     async for chunk in request.stream():
@@ -23,12 +32,12 @@ async def read_file(request: Request) -> bytes:
     return bytes(body)
 
 
-@router.post("/members", status_code=201)
+@router.post("/members", status_code=201, openapi_extra=JSON_FILE)
 async def post_members(request: Request, tenant_id: Tenant, file_name: FileName):
     return await run(import_members, request, tenant_id, file_name)
 
 
-@router.post("/claims", status_code=201)
+@router.post("/claims", status_code=201, openapi_extra=JSON_FILE)
 async def post_claims(request: Request, tenant_id: Tenant, file_name: FileName):
     return await run(import_claims, request, tenant_id, file_name)
 

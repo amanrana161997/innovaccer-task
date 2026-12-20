@@ -1,7 +1,7 @@
 from psycopg.rows import dict_row
 
 from app.db.pool import tenant_tx
-from app.services.matching import first_names_compatible, normalize_name, normalize_phone
+from app.services.matching import normalize_name, normalize_phone
 
 SELECT_MEMBER = """
     SELECT g.id, g.primary_mbr_id, g.first_name, g.last_name, g.sex, g.birth_year, g.phone,
@@ -80,7 +80,8 @@ def search_by_phone(pool, tenant_id: int, phone: str) -> list[dict]:
 def search_by_name(pool, tenant_id: int, last_name: str, first_name: str | None) -> list[dict]:
     found = search(pool, tenant_id, "g.last_name_search = %s", normalize_name(last_name))
     if first_name:
-        found = [m for m in found if first_names_compatible(first_name, m["first_name"] or "")]
+        wanted = normalize_name(first_name)
+        found = [m for m in found if normalize_name(m["first_name"] or "") == wanted]
     return found
 
 

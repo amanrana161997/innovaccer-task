@@ -38,6 +38,7 @@ def member(**changes):
         "last_name": "Person",
         "birth_year": 1960,
         "phone": "(201) 555-0100",
+        "care_manager": "Brooks T.",
         "risk_level": "High",
         "open_gaps": ["CBP"],
         "last_contact_at": "2026-11-01T10:00:00Z",

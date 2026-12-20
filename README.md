@@ -1,65 +1,146 @@
 # Member golden-record service
 
-Ingests member exports idempotently, merges duplicates into golden records and
-serves a prioritised call list to care managers. All data is synthetic.
+Loads member exports and claims, merges duplicates into one golden record per person,
+and gives each care manager a prioritised list of who to call about open care gaps.
+All data in this repo is synthetic.
 
-## Run locally
+Python, FastAPI and Postgres. The scaling design is in [docs/architecture.md](docs/architecture.md).
+
+## Run it
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+
 createuser members_app   # must not be a superuser: superusers bypass row-level security
 createdb -O members_app members && createdb -O members_app members_test
+
 export DATABASE_URL=postgresql://members_app@localhost:5432/members
 export TENANT_TOKENS=harborview:replace-with-a-long-random-token
 .venv/bin/python -m app.db.migrate
 .venv/bin/uvicorn app.main:app --no-access-log
-.venv/bin/python -m pytest
 ```
 
-`GET /healthz` reports that the process is up. `GET /readyz` reports that the
-database answers, and returns 503 when it does not.
-
-## Tenant isolation
-
-Each API token belongs to one tenant, and the tenant is taken only from the token.
-Tokens are stored as SHA-256 hashes. Every member-data table has forced Postgres
-row-level security, so a query without a tenant set returns nothing.
-
-Tests wipe and rebuild the `members_test` database (override with `TEST_DATABASE_URL`).
-
-## Loading files
-
-The sample export is in `data/harborview`. Start the service, then:
+Load the sample files, then open `/docs` to try the API or `/admin` for the status page:
 
 ```sh
-export TOKEN=your-harborview-token
-for n in 1 2 3; do
-  curl -X POST -H "Authorization: Bearer $TOKEN" \
-    --data-binary @data/harborview/members_page_$n.json \
-    "http://localhost:8000/v1/imports/members?file_name=members_page_$n.json"
-done
-curl -X POST -H "Authorization: Bearer $TOKEN" \
-  --data-binary @data/harborview/recent_claims.json \
-  "http://localhost:8000/v1/imports/claims?file_name=recent_claims.json"
+BASE_URL=http://localhost:8000 TOKEN=replace-with-a-long-random-token sh scripts/load_sample.sh
 ```
 
-- A record version is identified by tenant, member ID and a hash of its content plus
-  snapshot date. Sending the same file again logs another row in `file_imports` but
-  adds no records.
-- Each file is saved in one transaction. If it fails partway, nothing is kept and it
-  can be sent again.
-- Records that can't be used go to `rejected_records` (the dead-letter table) with a
-  reason, and the rest of the file still loads. A bad phone number is not a reason to
-  reject: the member still needs a call.
+Run the tests with `.venv/bin/python -m pytest`. They wipe and rebuild `members_test`
+(override with `TEST_DATABASE_URL`).
 
-## Finding members
+The Dockerfile runs migrations and then starts the server. It needs `DATABASE_URL` and
+`TENANT_TOKENS`, and listens on `PORT`.
 
-| Request | Use |
+## API
+
+Everything under `/v1` needs `Authorization: Bearer <token>`.
+
+| Request | What it does |
 |---|---|
+| `POST /v1/imports/members?file_name=` | Load one page of the member export |
+| `POST /v1/imports/claims?file_name=` | Load a claims file |
 | `GET /v1/members/{mbr_id}` | One person, by any ID a plan has used for them |
-| `GET /v1/members?care_manager=Brooks T.&measure=CBP&gap_status=open` | Filter by care manager, `risk_level`, `measure` and `gap_status` |
-| `POST /v1/members/search` with `{"phone": "..."}` or `{"last_name": "...", "first_name": "..."}` | When a member calls in |
+| `GET /v1/members` | Filter by `care_manager`, `risk_level`, `measure`, `gap_status` |
+| `POST /v1/members/search` | Find by `phone`, or by `last_name` and optional `first_name`, spelled as on record |
+| `GET /v1/worklist?care_manager=` | Who to call, most urgent first. Optional `measure` |
+| `POST /v1/outcomes` | Record a call. Needs an `Idempotency-Key` header |
+| `GET /v1/merge-reviews` | Pairs waiting for a person to decide |
+| `POST /v1/merge-reviews/decisions` | Merge or split two member IDs |
+| `GET /v1/merge-reviews/history` | Every merge and split, with the reason |
+| `GET /v1/admin/status` | Ingest runs and record counts (`/admin` shows it as a page) |
+| `GET /healthz`, `/readyz`, `/metrics` | Process up, database reachable, request timings |
 
-Lists return 50 people at a time. Pass `next_after` back as `after` for the next page.
-Names and phone numbers are only accepted in a request body, never in a URL.
+## Result on the sample files
+
+115 records in, 3 merged away, 1 pair sent to review, **112 golden records**. Claims close
+4 gaps. 13 people have opted out and 1 has no open gap left, so **98 people** are on the
+call list. Loading the files again, or in another order, gives the same result.
+
+## Data issues found
+
+| Issue | Handling |
+|---|---|
+| 3 people appear under two IDs with a nickname (Ray/Raymond, Paco/Francisco, Stan/Stanley) | Merged. Either ID finds the person |
+| Two Esperanza Ibarra records share a phone but have birth years 1949 and 1951 | Kept separate, sent to review |
+| All 3 duplicate pairs tie on last contact time, and one disagrees on care manager and gaps | Tie-break below |
+| 5 unusable phones (`N/A`, empty, `000-000-0000`, two too short) | Record accepted and flagged. Never used for matching |
+| 31 phone numbers appear on more than one record | Phone alone never matches |
+| 15 records are opted out | 13 people after merging. Never on the call list |
+| 15 last calls reached a wrong number | Kept on the list with a warning |
+| 24 records have never been contacted | Counted as 12 weeks |
+| 4 claims were received after the 2026-12-10 snapshot | They close gaps the export still shows as open |
+| Claims have no claim ID, name, birth year or phone | Linked through the member ID to the merged person |
+| There is no `state` field | State filter not built |
+
+## Rules and assumptions
+
+**Matching.** Records merge when last name, birth year and phone all match, ignoring case
+and phone formatting. If two of the three match and the first names are the same or a short form
+(Ray/Raymond), the pair goes to review and stays separate until someone decides. A decision can be reversed, and later imports respect it.
+
+**Changed phone.** If a merged person's phone changes on one record, the two split and go
+to review. This can leave a duplicate on the list, and an opt-out on one record no longer
+covers the other until the review is done. We chose that over keeping a merge the rule no
+longer supports.
+
+**Which record wins.** The latest `last_contact_at`, never arrival order. If that ties: newest
+snapshot, then active over pending, then lowest member ID, and open gaps from tied records are
+pooled. For two versions of the *same* ID with identical dates, the one received last wins.
+
+**Do not contact.** An opt-out or death on any of a person's records applies to the person. `unknown`
+is not an opt-out, so those members are listed with "ask for consent first".
+
+**Claims.** Only `closes_gap` claims count. A claim closes a gap if it was *received* after the
+snapshot. If the plan already had the claim and still reports the gap open, the gap stays open
+and `member_gaps.claim_id` points to the claim. An extra call costs less than missed care.
+
+**Priority.** Risk tier (Low 1 to Very High 4) × open gaps + full weeks since last contact, at
+most 12. Ties go to higher risk, then longest wait.
+
+**Which measure first.** Both stay on the list and count equally. Filter by `CBP` for quick wins
+late in the year, because COL-E usually needs scheduling.
+
+**Pending enrollment.** Listed with a warning, since only opted-out and deceased members are excluded.
+
+**Review queue.** Assumed owner: the plan's data steward. Target: 2 working days. Nothing is merged
+if that passes.
+
+**Consistency.** An import, its merges and its gaps are saved in one transaction, and lookups read
+the same database. Wrong or stale data is worse than a short outage, so if the database is down the
+API returns 503.
+
+## Privacy
+
+- The tenant comes only from the token. Tokens are stored as hashes. Forced row-level security
+  in Postgres means a query without a tenant returns nothing.
+- Logs hold the route name, status and timing. No URLs, member IDs, names or error messages.
+- Names and phone numbers are accepted only in request bodies. The member ID does appear in the
+  lookup URL; it identifies nobody without access to this service.
+
+Two requests from kickoff were declined:
+
+- **Names and gaps in the page URL.** Workstations are shared and URLs end up in history and logs.
+  Bookmark the member ID instead.
+- **Opted-out members on the list "just this once".** They are excluded with no override.
+
+## Idempotency
+
+A member record is keyed by tenant, member ID and a hash of its content plus snapshot date. A claim is
+keyed by a hash of the whole claim. Sending a file again adds a row to the ingest log and changes nothing
+else. If a file fails partway, none of it is kept and it can be sent again. Records that can't be used go
+to `rejected_records` (the dead-letter table) with a reason, and the rest of the file still loads.
+
+## Cut list
+
+- **Queue and workers.** Imports run inside the request. The design is in the architecture note.
+- **Incremental merging.** Each import recalculates the whole tenant, which suits thousands of members,
+  not millions.
+- **Per-user login.** A token identifies a plan, not a person, so `recorded_by` and `decided_by` are taken on trust.
+- **State filter.** Not in the export.
+- **Opt-out during a call.** An outcome records only the call result. Consent changes arrive with the
+  plan's next export.
+- **Nickname search.** Searching "Paco" does not find Francisco.
+- **Replay of rejected records.** Fix the source and send the file again.
+- **Read audit log.** Merges, decisions and outcomes are recorded; who viewed a member is not.
