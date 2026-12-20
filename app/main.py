@@ -4,7 +4,7 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import health, tenants
+from app.api import health, imports, tenants
 from app.core.logging import setup_logging
 from app.core.middleware import log_requests
 from app.db.pool import create_pool
@@ -26,6 +26,7 @@ app = FastAPI(title="Member golden-record service", lifespan=lifespan)
 app.middleware("http")(log_requests)
 app.include_router(health.router)
 app.include_router(tenants.router)
+app.include_router(imports.router)
 
 
 @app.exception_handler(psycopg.OperationalError)

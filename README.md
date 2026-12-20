@@ -27,3 +27,25 @@ Tokens are stored as SHA-256 hashes. Every member-data table has forced Postgres
 row-level security, so a query without a tenant set returns nothing.
 
 Tests wipe and rebuild the `members_test` database (override with `TEST_DATABASE_URL`).
+
+## Loading files
+
+The sample export is in `data/harborview`. Start the service, then:
+
+```sh
+export TOKEN=your-harborview-token
+for n in 1 2 3; do
+  curl -X POST -H "Authorization: Bearer $TOKEN" \
+    --data-binary @data/harborview/members_page_$n.json \
+    "http://localhost:8000/v1/imports/members?file_name=members_page_$n.json"
+done
+```
+
+- A record version is identified by tenant, member ID and a hash of its content plus
+  snapshot date. Sending the same file again logs another row in `file_imports` but
+  adds no records.
+- Each file is saved in one transaction. If it fails partway, nothing is kept and it
+  can be sent again.
+- Records that can't be used go to `rejected_records` (the dead-letter table) with a
+  reason, and the rest of the file still loads. A bad phone number is not a reason to
+  reject: the member still needs a call.

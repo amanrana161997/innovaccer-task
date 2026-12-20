@@ -33,7 +33,7 @@ CREATE TABLE source_records (
     file_import_id bigint NOT NULL,
     mbr_id         text NOT NULL,
     content_hash   text NOT NULL,
-    payload        jsonb NOT NULL,
+    record_data    jsonb NOT NULL,
     event_at       timestamptz,
     snapshot_date  date NOT NULL,
     created_at     timestamptz NOT NULL DEFAULT now(),
@@ -48,7 +48,7 @@ CREATE TABLE rejected_records (
     kind           text NOT NULL,
     content_hash   text NOT NULL,
     reason         text NOT NULL,
-    payload        jsonb NOT NULL,
+    record_data    jsonb NOT NULL,
     created_at     timestamptz NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, kind, content_hash),
     FOREIGN KEY (tenant_id, file_import_id) REFERENCES file_imports (tenant_id, id)

@@ -1,0 +1,58 @@
+from datetime import date, datetime, timedelta
+
+RISK_LEVELS = {"Low", "Moderate", "High", "Very High"}
+CONSENT = {"granted", "revoked", "unknown"}
+ENROLLMENT = {"active", "pending", "deceased"}
+
+
+def parse_timestamp(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp has no timezone")
+    return parsed
+
+
+def has_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def member_error(record, snapshot_date: date) -> str | None:
+    """Why a record can't be used, or None if it can.
+
+    A bad phone is not an error: the member still needs a call.
+    """
+    if not isinstance(record, dict):
+        return "record is not an object"
+    for field in ("mbr_id", "last_name"):
+        if not has_text(record.get(field)):
+            return f"missing {field}"
+
+    birth_year = record.get("birth_year")
+    if birth_year is None:
+        return "missing birth_year"
+    if type(birth_year) is not int or not 1900 <= birth_year <= snapshot_date.year:
+        return "invalid birth_year"
+
+    for field, allowed in (
+        ("risk_level", RISK_LEVELS),
+        ("outreach_consent", CONSENT),
+        ("enrollment_status", ENROLLMENT),
+    ):
+        value = record.get(field)
+        if not isinstance(value, str) or value not in allowed:
+            return f"unknown {field}"
+
+    gaps = record.get("open_gaps")
+    if not isinstance(gaps, list) or not all(has_text(gap) for gap in gaps):
+        return "invalid open_gaps"
+
+    last_contact = record.get("last_contact_at")
+    if last_contact is not None:
+        try:
+            contacted_on = parse_timestamp(last_contact).date()
+        except (TypeError, ValueError):
+            return "invalid last_contact_at"
+        # A future date would win every merge. One day of slack for timezones.
+        if contacted_on > snapshot_date + timedelta(days=1):
+            return "last_contact_at is after the snapshot"
+    return None
