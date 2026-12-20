@@ -39,6 +39,9 @@ for n in 1 2 3; do
     --data-binary @data/harborview/members_page_$n.json \
     "http://localhost:8000/v1/imports/members?file_name=members_page_$n.json"
 done
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  --data-binary @data/harborview/recent_claims.json \
+  "http://localhost:8000/v1/imports/claims?file_name=recent_claims.json"
 ```
 
 - A record version is identified by tenant, member ID and a hash of its content plus
@@ -49,3 +52,14 @@ done
 - Records that can't be used go to `rejected_records` (the dead-letter table) with a
   reason, and the rest of the file still loads. A bad phone number is not a reason to
   reject: the member still needs a call.
+
+## Finding members
+
+| Request | Use |
+|---|---|
+| `GET /v1/members/{mbr_id}` | One person, by any ID a plan has used for them |
+| `GET /v1/members?care_manager=Brooks T.&measure=CBP&gap_status=open` | Filter by care manager, `risk_level`, `measure` and `gap_status` |
+| `POST /v1/members/search` with `{"phone": "..."}` or `{"last_name": "...", "first_name": "..."}` | When a member calls in |
+
+Lists return 50 people at a time. Pass `next_after` back as `after` for the next page.
+Names and phone numbers are only accepted in a request body, never in a URL.

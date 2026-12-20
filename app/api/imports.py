@@ -5,7 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.security import Tenant
 from app.db.pool import get_pool
-from app.services.imports import InvalidFile, import_members
+from app.services.imports import InvalidFile, import_claims, import_members
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
 
@@ -25,10 +25,17 @@ async def read_file(request: Request) -> bytes:
 
 @router.post("/members", status_code=201)
 async def post_members(request: Request, tenant_id: Tenant, file_name: FileName):
+    return await run(import_members, request, tenant_id, file_name)
+
+
+@router.post("/claims", status_code=201)
+async def post_claims(request: Request, tenant_id: Tenant, file_name: FileName):
+    return await run(import_claims, request, tenant_id, file_name)
+
+
+async def run(import_file, request: Request, tenant_id: int, file_name: str):
     raw = await read_file(request)
     try:
-        return await run_in_threadpool(
-            import_members, get_pool(request), tenant_id, file_name, raw
-        )
+        return await run_in_threadpool(import_file, get_pool(request), tenant_id, file_name, raw)
     except InvalidFile as exc:
         raise HTTPException(422, str(exc))

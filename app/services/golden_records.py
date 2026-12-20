@@ -28,6 +28,16 @@ NEVER = datetime.min.replace(tzinfo=timezone.utc)
 
 
 @dataclass
+class Claim:
+    id: int
+    mbr_id: str
+    code: str
+    service_date: date
+    received_date: date
+    content_hash: str
+
+
+@dataclass
 class SourceRecord:
     id: int
     mbr_id: str
@@ -54,6 +64,7 @@ def rebuild(conn, tenant_id: int):
     """
     versions = load_versions(conn, tenant_id)
     current = {mbr_id: max(v, key=version_order) for mbr_id, v in versions.items()}
+    claims = load_closing_claims(conn, tenant_id)
     same, different = load_decisions(conn, tenant_id)
     fields = [r.match for r in current.values()]
     groups = group_records(fields, same, different)
@@ -62,7 +73,7 @@ def rebuild(conn, tenant_id: int):
     gaps = {}
     for group in groups:
         golden[group[0]] = merge_fields(group, current, versions)
-        gaps[group[0]] = merge_gaps(group, current, versions)
+        gaps[group[0]] = merge_gaps(group, current, versions, claims)
 
     save_history(conn, tenant_id, groups, same, different)
     golden_ids = save_golden_records(conn, tenant_id, golden)
@@ -96,6 +107,18 @@ def load_versions(conn, tenant_id) -> dict[str, list[SourceRecord]]:
             SourceRecord(record_id, mbr_id, data, event_at, snapshot_date, match)
         )
     return versions
+
+
+def load_closing_claims(conn, tenant_id) -> dict[str, list[Claim]]:
+    claims = {}
+    for row in conn.execute(
+        "SELECT id, mbr_id, code, service_date, received_date, content_hash FROM claims"
+        " WHERE tenant_id = %s AND note = 'closes_gap'",
+        (tenant_id,),
+    ):
+        claim = Claim(*row)
+        claims.setdefault(claim.mbr_id, []).append(claim)
+    return claims
 
 
 def load_decisions(conn, tenant_id) -> tuple[set, set]:
@@ -132,16 +155,32 @@ def merge_fields(group, current, versions) -> tuple:
     return tuple(values[column] for column in COLUMNS)
 
 
-def merge_gaps(group, current, versions) -> dict[str, tuple]:
-    """Measure -> (status, closed_on). Records tied for latest pool their open gaps."""
+def merge_gaps(group, current, versions, claims) -> dict[str, tuple]:
+    """Measure -> (status, closed_on, claim_id).
+
+    Records tied for latest pool their open gaps. A claim closes a gap if the plan
+    received it after the snapshot that reports the gap as open.
+    """
     winner = pick_winner(group, current)
     tied = [current[m] for m in group if current[m].recency == winner.recency]
     still_open = {gap for r in tied for gap in r.data["open_gaps"]}
     ever_open = {gap for m in group for r in versions[m] for gap in r.data["open_gaps"]}
-    return {
-        gap: ("open", None) if gap in still_open else ("closed", winner.snapshot_date)
-        for gap in sorted(ever_open)
-    }
+
+    gaps = {}
+    for gap in sorted(ever_open):
+        if gap not in still_open:
+            gaps[gap] = ("closed", winner.snapshot_date, None)
+            continue
+        matching = sorted(
+            (c for m in group for c in claims.get(m, []) if c.code == gap),
+            key=lambda c: (c.service_date, c.received_date, c.content_hash),
+        )
+        closing = [c for c in matching if c.received_date > winner.snapshot_date]
+        if closing:
+            gaps[gap] = ("closed", closing[0].service_date, closing[0].id)
+        else:
+            gaps[gap] = ("open", None, matching[0].id if matching else None)
+    return gaps
 
 
 def save_history(conn, tenant_id, groups, same, different):
@@ -236,9 +275,9 @@ def delete_stale_golden_records(conn, tenant_id, golden):
 
 def save_gaps(conn, tenant_id, gaps, golden_ids):
     existing = {
-        (golden_id, measure): (status, closed_on)
-        for golden_id, measure, status, closed_on in conn.execute(
-            "SELECT golden_record_id, measure, status, closed_on FROM member_gaps"
+        (golden_id, measure): tuple(state)
+        for golden_id, measure, *state in conn.execute(
+            "SELECT golden_record_id, measure, status, closed_on, claim_id FROM member_gaps"
             " WHERE tenant_id = %s",
             (tenant_id,),
         )
@@ -248,18 +287,19 @@ def save_gaps(conn, tenant_id, gaps, golden_ids):
         for primary, measures in gaps.items()
         for measure, state in measures.items()
     }
-    for (golden_id, measure), (status, closed_on) in wanted.items():
+    for (golden_id, measure), state in wanted.items():
         if (golden_id, measure) not in existing:
             conn.execute(
-                "INSERT INTO member_gaps (tenant_id, golden_record_id, measure, status, closed_on)"
-                " VALUES (%s, %s, %s, %s, %s)",
-                (tenant_id, golden_id, measure, status, closed_on),
+                "INSERT INTO member_gaps"
+                " (tenant_id, golden_record_id, measure, status, closed_on, claim_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (tenant_id, golden_id, measure, *state),
             )
-        elif existing[golden_id, measure] != (status, closed_on):
+        elif existing[golden_id, measure] != state:
             conn.execute(
-                "UPDATE member_gaps SET status = %s, closed_on = %s"
+                "UPDATE member_gaps SET status = %s, closed_on = %s, claim_id = %s"
                 " WHERE tenant_id = %s AND golden_record_id = %s AND measure = %s",
-                (status, closed_on, tenant_id, golden_id, measure),
+                (*state, tenant_id, golden_id, measure),
             )
     for golden_id, measure in existing.keys() - wanted.keys():
         conn.execute(

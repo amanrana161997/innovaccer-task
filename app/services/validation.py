@@ -56,3 +56,24 @@ def member_error(record, snapshot_date: date) -> str | None:
         if contacted_on > snapshot_date + timedelta(days=1):
             return "last_contact_at is after the snapshot"
     return None
+
+
+def claim_error(record) -> str | None:
+    if not isinstance(record, dict):
+        return "record is not an object"
+    for field in ("mbr_id", "code"):
+        if not has_text(record.get(field)):
+            return f"missing {field}"
+
+    dates = []
+    for field in ("service_date", "received_date"):
+        try:
+            dates.append(date.fromisoformat(record.get(field)))
+        except (TypeError, ValueError):
+            return f"invalid {field}"
+    if dates[0] > dates[1]:
+        return "service_date is after received_date"
+
+    if not isinstance(record.get("note"), (str, type(None))):
+        return "invalid note"
+    return None
