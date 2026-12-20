@@ -1,6 +1,6 @@
 # Scaling to 5 million records per tenant
 
-**Today.** An import runs inside the request and recalculates every golden record. Simple and correct, but too slow for 5M.
+**Today.** An import runs inside the request and recalculates every golden record. Simple and correct, but will be slow for 5M.
 
 **How it scales.** Three changes: split imports into batches, add workers to run them in parallel, and recalculate only the people each batch touches. 5M records is 5,000 batches of 1,000. Assuming 2 seconds each, 20 workers finish in under 10 minutes.
 
